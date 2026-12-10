@@ -41,7 +41,8 @@ allows no outside address, and the checks below confirm that no request leaves t
 results stay on the screen until you press **Copy results** (or **Share results**).
 
 What you copy holds your browser's user agent, screen size and language, the device model where
-the browser gives it, and the names of any MIDI devices you chose to list. Read it before you send
+the browser gives it, what you said you listen with, and the names of any MIDI devices you chose
+to list. Read it before you send
 it to anyone.
 
 The page needs https, because AudioWorklet works only in a secure context. GitHub Pages gives it.
@@ -49,7 +50,9 @@ The page needs https, because AudioWorklet works only in a secure context. GitHu
 ## How to use it
 
 1. Open the page with headphones or a speaker ready. On an iPhone, use Safari.
-2. Tap **Start the soundcheck**. You hear one short beep. A few checks may ask for permission
+2. Choose what you are listening with. A page cannot see which device plays its sound, so it asks;
+   the choice goes into the results, and a later change is noted there too. Then tap
+   **Start the soundcheck**. You hear one short beep. A few checks may ask for permission
    (storage, MIDI); you may say no.
 3. On an iPhone, do the silent switch test.
 4. Do the tap test, once for each output you care about.

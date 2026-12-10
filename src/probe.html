@@ -80,10 +80,14 @@
     late its sound reaches you. It is the device test for a DJ app for the browser that is being
     built. It loads nothing from the internet and sends nothing anywhere: the results stay on this
     screen until you copy them.</p>
-  <p class="note">One tap starts it. You hear one short beep. A few checks may ask your permission
+  <p class="note">Choose what you are listening with, then one tap starts it. You hear one short beep. A few checks may ask your permission
     (storage, MIDI); you may say no.</p>
 
   <div class="card">
+    <div class="row">
+      <label for="listen">What are you listening with?</label>
+      <select id="listen" class="listen"></select>
+    </div>
     <button id="start" class="primary">Start the soundcheck</button>
     <p id="status" class="status" role="status" aria-live="polite"></p>
     <button id="resume" hidden>Sound stopped while you were away: tap to start it again</button>
@@ -115,14 +119,8 @@
       the speaker and once with Bluetooth: the difference is the extra delay of Bluetooth, because
       your habit is the same both times. <span id="tapRange"></span></p>
     <div class="row">
-      <label for="tapOut">What you listen with:</label>
-      <select id="tapOut">
-        <option>phone or laptop speaker</option>
-        <option>wired headphones</option>
-        <option>Bluetooth headphones</option>
-        <option>sound card or DJ controller</option>
-        <option>other</option>
-      </select>
+      <label for="tapOut">What you listen with (the same choice as at the top):</label>
+      <select id="tapOut" class="listen"></select>
     </div>
     <button id="tapStart">Start the tap test</button>
     <button id="pad" class="pad" disabled>Tap here on each low click</button>
@@ -160,7 +158,7 @@
 </main>
 
 <script type="module">
-const VERSION = '0.1.0, 10 Dec 2026';
+const VERSION = '0.2.0, 10 Dec 2026';
 // Filled in by tools/build.py. Each clip: {id, short, label, mime, source, b64}.
 const CLIPS = /*CLIPS*/[]/*END*/;
 const NOT_TESTED = /*NOTTESTED*/[]/*END*/;
@@ -178,6 +176,11 @@ const TAP = { interval: 1.0, early: 0.3, margin: 0.1, lead: 4, count: 16 };
 const TAP_RANGE = [TAP.margin - TAP.early, TAP.interval - TAP.early - TAP.margin]; // -0.2 to 0.6 s
 const TRACK_SAMPLES = 5 * 60 * 44100 * 2; // a 5-minute stereo track at 44.1 kHz
 const TRACK_MIB = (TRACK_SAMPLES * 2) / 1048576; // held as 16-bit
+// What the person listens with. A page cannot see which device plays its sound, so it asks; the
+// two lists on the page (top and tap test) are one choice.
+const OUTPUTS = ['phone or laptop speaker', 'wired headphones', 'Bluetooth headphones',
+  'sound card or DJ controller', 'other'];
+const NOT_SAID = 'not said';
 
 const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -191,7 +194,8 @@ let ctx = null;
 let wake = null;
 const boot = {};
 const rows = [];
-const state = { done: false, tapResult: null, memDone: false };
+const state = { started: false, done: false, tapResult: null, memDone: false };
+const listening = () => $('#listen').value || NOT_SAID;
 
 // ---- results ------------------------------------------------------------------------------------
 function fmt(v) {
@@ -251,7 +255,8 @@ function render() {
   $('#out').value = resultsText();
 }
 function resultsText() {
-  let out = `Soundcheck (${VERSION})\nPage:${location.href}\nCopied: ${new Date().toISOString()}\n`;
+  let out = `Soundcheck (${VERSION})\nPage: ${location.href}\nCopied: ${new Date().toISOString()}\n` +
+    `Listening with: ${listening()}\n`;
   let group = null;
   for (const r of sorted()) {
     if (r.group !== group) { group = r.group; out += `\n[${group}]\n`; }
@@ -698,7 +703,9 @@ async function probeMidiAndWake() {
 }
 
 async function runProbe() {
+  state.started = true;
   put('Probe', 'version', VERSION);
+  put('Probe', 'listening with (at the start)', listening());
   put('Probe', 'started', new Date().toISOString());
   const steps = [
     ['device', probeDevice], ['audio', probeAudio], ['outputs', probeOutputs], ['audio session', probeSession],
@@ -758,7 +765,7 @@ function startTapTest() {
   }
   const end = first + (TAP.lead + TAP.count) * TAP.interval + 0.4;
   const s = navigator.audioSession;
-  tapRun = { clicks, taps: [], end, number: ++tapRuns, output: $('#tapOut').value, session: s ? s.type : null };
+  tapRun = { clicks, taps: [], end, number: ++tapRuns, output: listening(), session: s ? s.type : null };
   state.tapResult = null;
   $('#tapStart').disabled = true;
   $('#pad').disabled = false;
@@ -839,6 +846,16 @@ function memoryAfterReload() {
 }
 
 // ---- wiring -------------------------------------------------------------------------------------
+const listenLists = document.querySelectorAll('select.listen');
+for (const list of listenLists) {
+  list.add(new Option('choose one', ''));
+  for (const o of OUTPUTS) list.add(new Option(o, o));
+  list.addEventListener('change', () => {
+    for (const other of listenLists) other.value = list.value;
+    if (state.started) logEvent(`listening with: ${listening()}`);
+    scheduleRender();
+  });
+}
 $('#start').addEventListener('click', () => {
   $('#start').disabled = true;
   const c = ensureAudio();

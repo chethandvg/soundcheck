@@ -28,6 +28,7 @@ async function runEngine(engine, browser) {
   page.on('request', (r) => { const u = r.url(); if (!u.startsWith(ORIGIN) && !/^(data|blob):/.test(u)) outside.push(u); });
 
   await page.goto(PAGE);
+  await page.selectOption('#listen', 'phone or laptop speaker');
   await page.click('#start');
   const finished = await page.waitForFunction(() => window.__probe.state.done, null, { timeout: 120000 })
     .then(() => true, () => false);
@@ -90,6 +91,23 @@ async function runEngine(engine, browser) {
       r.key === 'run 1 (phone or laptop speaker): delay from your taps (median)'));
     expect(name, 'the tap run keeps its own rows, named by run and output', labelled);
   }
+
+  // What you listen with: the choice at the start is kept, the two lists are one choice, a later
+  // change is logged, and the copied text names the page and the choice in its header.
+  await page.selectOption('#tapOut', 'Bluetooth headphones');
+  const listen = await page.evaluate(() => {
+    const p = window.__probe;
+    const text = p.resultsText();
+    return {
+      atStart: (p.rows.find((r) => r.group === 'Probe' && r.key === 'listening with (at the start)') || {}).value,
+      top: document.querySelector('#listen').value,
+      logged: p.rows.some((r) => r.group === 'Events' && r.value === 'listening with: Bluetooth headphones'),
+      header: /^Page: http/m.test(text) && /^Listening with: Bluetooth headphones$/m.test(text),
+    };
+  });
+  expect(name, 'what you listen with: kept from the start, one choice in both lists, a change logged, named in the header',
+    listen.atStart === 'phone or laptop speaker' && listen.top === 'Bluetooth headphones' && listen.logged && listen.header,
+    JSON.stringify(listen));
 
   await page.click('#memtest');
   const memDone = await page.waitForFunction(() => window.__probe.state.memDone, null, { timeout: 90000 }).then(() => true, () => false);
@@ -185,6 +203,8 @@ async function sessionCheck(browser) {
     await page.goto(PAGE);
     await page.click('#start');
     await page.waitForFunction(() => window.__probe.state.done, null, { timeout: 120000 });
+    const notSaid = await page.evaluate(() => (window.__probe.rows.find((r) => r.group === 'Probe' && r.key === 'listening with (at the start)') || {}).value);
+    expect('chromium', 'nothing chosen at the top is kept as "not said"', notSaid === 'not said', notSaid);
     const seen = { probe: await type() };
     await page.click('[data-tone="ambient"]');
     seen.ambientTone = await type();
