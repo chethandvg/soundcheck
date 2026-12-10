@@ -10,6 +10,10 @@ decodeAudioData reads that format at all:
              (line 9, about 396 Hz), so a decoder gives a steady tone-like sound
   noise.aac  AAC-LC in ADTS, 48 kHz, mono: every frame carries one band of perceptual noise
              substitution (band 10, about 0.94 to 1.1 kHz), so a decoder gives band-limited noise
+  tone-alac.m4a  tone.wav's samples as Apple Lossless (ALAC) in .m4a, every frame in ALAC's
+             uncompressed form, so a decoder must give back exactly tone.wav's samples
+  noise-aac.m4a  noise.aac's frames in a plain .m4a (not fragmented, the movie box before the
+             data), the layout of the files music shops sell
 
 Usage: python tools/clips.py [out_dir]   (default: clips/ beside this folder)
        python tools/clips.py out_dir --mp3-gain 200 --aac-nrg 84   (level experiments)
@@ -183,8 +187,8 @@ def mp3(frames: int = 25, gain: int = 200, line: int = 9) -> bytes:
     return bytes(out)
 
 
-def aac(frames: int = 30, nrg: int = 84, band: int = 10) -> bytes:
-    """AAC-LC in ADTS (MPEG-4), 48 kHz, mono; one noise-substitution band per frame."""
+def aac_raw(nrg: int = 84, band: int = 10) -> bytes:
+    """One AAC-LC raw_data_block (48 kHz, mono) that carries one noise-substitution band."""
     raw = Bits()
     raw.put(0, 3)  # single_channel_element
     raw.put(0, 4)  # element_instance_tag
@@ -204,7 +208,12 @@ def aac(frames: int = 30, nrg: int = 84, band: int = 10) -> bytes:
     raw.put(0, 3)  # no pulse, TNS or gain control data
     raw.put(7, 3)  # ID_END
     raw.align()
-    payload = raw.bytes()
+    return raw.bytes()
+
+
+def aac(frames: int = 30, nrg: int = 84, band: int = 10) -> bytes:
+    """AAC-LC in ADTS (MPEG-4), 48 kHz, mono; one noise-substitution band per frame."""
+    payload = aac_raw(nrg, band)
     length = 7 + len(payload)
     hdr = Bits()
     for value, width in (
@@ -225,6 +234,162 @@ def aac(frames: int = 30, nrg: int = 84, band: int = 10) -> bytes:
     return (hdr.bytes() + payload) * frames
 
 
+def box(kind: bytes, *parts: bytes, flags: int | None = None) -> bytes:
+    """An MP4 box: 32-bit size and four-letter type; with `flags`, a full box (version 0)."""
+    head = b"" if flags is None else struct.pack(">I", flags)
+    body = head + b"".join(parts)
+    return struct.pack(">I", 8 + len(body)) + kind + body
+
+
+UNITY = struct.pack(">9I", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+
+
+def audio_entry(kind: bytes, channels: int, rate: int, codec: bytes) -> bytes:
+    """An MP4 sound sample entry (16-bit, version 0) followed by its codec's own box."""
+    assert rate < 65536, "the rate field is 16.16 fixed point"
+    fields = struct.pack(">HHHHI", channels, 16, 0, 0, rate << 16)
+    return box(kind, bytes(6), struct.pack(">H", 1), bytes(8), fields, codec)
+
+
+def m4a(entry: bytes, frames: list[bytes], durations: list[int], rate: int) -> bytes:
+    """A plain .m4a with one sound track: ftyp, moov, then mdat, as music shops sell them.
+
+    Not fragmented: the movie box with every table comes before the media data, and all
+    frames sit in one chunk. `durations` gives each frame's length in samples at `rate`.
+    """
+    total = sum(durations)
+    runs: list[list[int]] = []  # stts: runs of equal frame lengths
+    for d in durations:
+        if runs and runs[-1][1] == d:
+            runs[-1][0] += 1
+        else:
+            runs.append([1, d])
+    ftyp = box(b"ftyp", b"M4A ", struct.pack(">I", 0), b"M4A mp42isom")
+    ms = total * 1000 // rate
+
+    def moov(offset: int) -> bytes:
+        mvhd = box(
+            b"mvhd",
+            struct.pack(">IIIIIH", 0, 0, 1000, ms, 0x10000, 0x100),
+            bytes(10),
+            UNITY,
+            bytes(24),
+            struct.pack(">I", 2),
+            flags=0,
+        )
+        tkhd = box(
+            b"tkhd",
+            struct.pack(">IIIII", 0, 0, 1, 0, ms),
+            bytes(8),
+            struct.pack(">HHHH", 0, 0, 0x100, 0),
+            UNITY,
+            bytes(8),
+            flags=3,
+        )
+        und = (21 << 10) | (14 << 5) | 4  # language "und", three 5-bit letters
+        mdhd = box(b"mdhd", struct.pack(">IIIIHH", 0, 0, rate, total, und, 0), flags=0)
+        hdlr = box(
+            b"hdlr", bytes(4), b"soun", bytes(12), b"SoundHandler", bytes(1), flags=0
+        )
+        url = box(b"url ", flags=1)  # the data is in this file
+        dinf = box(b"dinf", box(b"dref", struct.pack(">I", 1), url, flags=0))
+        stbl = box(
+            b"stbl",
+            box(b"stsd", struct.pack(">I", 1), entry, flags=0),
+            box(
+                b"stts",
+                struct.pack(">I", len(runs)),
+                *(struct.pack(">II", *r) for r in runs),
+                flags=0,
+            ),
+            box(b"stsc", struct.pack(">IIII", 1, 1, len(frames), 1), flags=0),
+            box(
+                b"stsz",
+                struct.pack(">II", 0, len(frames)),
+                *(struct.pack(">I", len(f)) for f in frames),
+                flags=0,
+            ),
+            box(b"stco", struct.pack(">II", 1, offset), flags=0),
+        )
+        minf = box(b"minf", box(b"smhd", bytes(4), flags=0), dinf, stbl)
+        return box(b"moov", mvhd, box(b"trak", tkhd, box(b"mdia", mdhd, hdlr, minf)))
+
+    offset = (
+        len(ftyp) + len(moov(0)) + 8
+    )  # the frames start after mdat's own 8-byte header
+    return ftyp + moov(offset) + box(b"mdat", *frames)
+
+
+ALAC_FRAME = 4096
+
+
+def alac_frame(x: list[int]) -> bytes:
+    """One ALAC frame of mono 16-bit samples in the format's uncompressed (escape) form."""
+    b = Bits()
+    b.put(0, 3)  # ID_SCE: one single-channel element
+    b.put(0, 4)  # element instance tag
+    b.put(0, 12)  # unused header bits
+    partial = len(x) != ALAC_FRAME
+    b.put(partial, 1)  # a shorter last frame states its sample count
+    b.put(0, 2)  # no bytes shifted off
+    b.put(1, 1)  # escape: the samples follow uncompressed
+    if partial:
+        b.put(len(x), 32)
+    for v in x:
+        b.put(v, 16)  # put keeps the low 16 bits: two's complement
+    b.put(7, 3)  # ID_END
+    b.align()
+    return b.bytes()
+
+
+def alac_m4a(samples: list[int], rate: int = RATE) -> bytes:
+    """Apple Lossless (ALAC) in .m4a: 16-bit mono, 4096-sample frames, uncompressed form."""
+    chunks = [samples[i : i + ALAC_FRAME] for i in range(0, len(samples), ALAC_FRAME)]
+    frames = [alac_frame(c) for c in chunks]
+    bitrate = sum(len(f) for f in frames) * 8 * rate // len(samples)
+    # ALACSpecificConfig: frame length, version, bit depth, pb, mb, kb (Apple's defaults),
+    # channels, maxRun, largest frame in bytes, average bit rate, sample rate.
+    config = struct.pack(
+        ">IBBBBBBHIII",
+        ALAC_FRAME,
+        0,
+        16,
+        40,
+        10,
+        14,
+        1,
+        255,
+        max(map(len, frames)),
+        bitrate,
+        rate,
+    )
+    entry = audio_entry(b"alac", 1, rate, box(b"alac", config, flags=0))
+    return m4a(entry, frames, [len(c) for c in chunks], rate)
+
+
+def aac_m4a(frames: int = 30, nrg: int = 84, band: int = 10) -> bytes:
+    """noise.aac's AAC-LC frames (48 kHz, mono, 1024 samples each) in a plain .m4a."""
+    raw = aac_raw(nrg, band)
+    bitrate = len(raw) * 8 * 48000 // 1024
+
+    def descr(tag: int, *parts: bytes) -> bytes:
+        body = b"".join(parts)
+        assert len(body) < 128, "a one-byte descriptor length"
+        return bytes([tag, len(body)]) + body
+
+    asc = bytes([0x11, 0x88])  # AudioSpecificConfig: AAC LC, 48 kHz, one channel
+    config = descr(
+        4,  # DecoderConfigDescriptor: MPEG-4 audio, an audio stream, buffer and bit rates
+        bytes([0x40, 0x15]),
+        struct.pack(">I", len(raw))[1:],
+        struct.pack(">II", bitrate, bitrate),
+        descr(5, asc),
+    )
+    es = descr(3, struct.pack(">HB", 1, 0), config, descr(6, bytes([2])))
+    entry = audio_entry(b"mp4a", 1, 48000, box(b"esds", es, flags=0))
+    return m4a(entry, [raw] * frames, [1024] * frames, 48000)
+
+
 def main(argv: list[str]) -> None:
     args = list(argv)
     opts = {}
@@ -242,6 +407,8 @@ def main(argv: list[str]) -> None:
         "tone.flac": flac(s),
         "tone.mp3": mp3(gain=opts.get("--mp3-gain", 200)),
         "noise.aac": aac(nrg=opts.get("--aac-nrg", 84)),
+        "tone-alac.m4a": alac_m4a(s),
+        "noise-aac.m4a": aac_m4a(nrg=opts.get("--aac-nrg", 84)),
     }
     for name, data in files.items():
         (out / name).write_bytes(data)

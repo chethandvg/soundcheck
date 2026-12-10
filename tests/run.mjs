@@ -109,6 +109,23 @@ async function runEngine(engine, browser) {
     listen.atStart === 'phone or laptop speaker' && listen.top === 'Bluetooth headphones' && listen.logged && listen.header,
     JSON.stringify(listen));
 
+  // Your own files: a picked file is decoded on the device and only its ending, type and size are
+  // kept. Here a WAV clip and a video clip stand in for the person's files.
+  await page.setInputFiles('#ownFile', [path.join(ROOT, 'clips', 'tone.wav'), path.join(ROOT, 'clips', 'video-chrome.mp4')]);
+  const own = await page.waitForFunction(() => {
+    const p = window.__probe;
+    const rows = p.rows.filter((r) => r.group === 'Your own files');
+    return (rows.length >= 2 || rows.some((r) => r.key === 'decodeAudioData')) && { rows, text: p.resultsText() };
+  }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
+  if (own && own.rows.some((r) => r.key === 'decodeAudioData')) say(`NOTE ${name}: no AudioContext, so your own files cannot be decoded here`);
+  else {
+    const wavRow = own && own.rows.find((r) => r.key.startsWith('file 1 (.wav'));
+    const videoRow = own && own.rows.find((r) => r.key.startsWith('file 2 (.mp4'));
+    expect(name, 'your own files: a WAV is decoded on the device, a video gets its own row, no file name kept',
+      !!wavRow && /^yes/.test(wavRow.value) && !!videoRow && !/tone\.wav|video-chrome/.test(own.text),
+      own ? own.rows.map((r) => `${r.key}: ${r.value.slice(0, 60)}`).join(' | ') : 'no rows');
+  }
+
   await page.click('#memtest');
   const memDone = await page.waitForFunction(() => window.__probe.state.memDone, null, { timeout: 90000 }).then(() => true, () => false);
   expect(name, 'memory test finished', memDone);

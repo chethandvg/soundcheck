@@ -87,10 +87,42 @@ CLIPS = [
         'audio/mp4; codecs="mp4a.40.2"',
         "Chrome's MediaRecorder (tests/record.mjs)",
     ),
+    (
+        "m4a-aac",
+        "noise-aac.m4a",
+        "AAC (.m4a)",
+        "AAC-LC in a plain .m4a, laid out as music shops sell it (not fragmented, 48 kHz)",
+        'audio/mp4; codecs="mp4a.40.2"',
+        "tools/clips.py",
+    ),
+    (
+        "alac",
+        "tone-alac.m4a",
+        "ALAC (.m4a)",
+        "Apple Lossless (ALAC) in .m4a (16-bit, 44.1 kHz, uncompressed frames)",
+        'audio/mp4; codecs="alac"',
+        "tools/clips.py",
+    ),
+    (
+        "video-mp4",
+        "video-chrome.mp4",
+        "MP4 video",
+        "The sound of a video: MP4 with H.264 picture and AAC sound (recorded by Chrome)",
+        'video/mp4; codecs="avc1.42E01E, mp4a.40.2"',
+        "Chrome's MediaRecorder (tests/record.mjs)",
+    ),
+    (
+        "video-webm",
+        "video-chromium.webm",
+        "WebM video",
+        "The sound of a video: WebM with VP8 picture and Opus sound (recorded by Chromium)",
+        'video/webm; codecs="vp8, opus"',
+        "Chromium's MediaRecorder (tests/record.mjs)",
+    ),
 ]
 ALWAYS_UNTESTED = [
-    "ALAC (Apple Lossless)",
-    "AAC in an .m4a file as music shops and iTunes write it",
+    "ALAC with compressed frames (the clip here uses ALAC's uncompressed form)",
+    "a phone camera's own video (often an HEVC picture): use Try your own files",
     "WAV, AIFF or FLAC at 24 bits or above 48 kHz",
 ]
 

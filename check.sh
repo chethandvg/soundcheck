@@ -27,6 +27,14 @@ clips_read() {
     ffmpeg -v error -nostats -i "$f" -f null - || return 1
   done
 }
+codec() {
+  ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$1" | tr -d '\r'
+}
+m4a_true() {
+  [ "$(codec clips/tone-alac.m4a)" = alac ] || { echo "tone-alac.m4a is not ALAC to ffprobe"; return 1; }
+  [ "$(codec clips/noise-aac.m4a)" = aac ] || { echo "noise-aac.m4a is not AAC to ffprobe"; return 1; }
+  cmp <(ffmpeg -v error -i clips/tone-alac.m4a -f s16le -) <(ffmpeg -v error -i clips/tone.wav -f s16le -)
+}
 vorbis() {
   local bin=tools/vorbis-clip/target/release/vorbis-clip
   [ -f "$bin.exe" ] && bin="$bin.exe"
@@ -43,9 +51,10 @@ step "wasm: exports and tone level (node)" node tests/wasm.test.mjs
 step "vorbis tool: cargo fmt --check" cargo fmt --manifest-path tools/vorbis-clip/Cargo.toml --check
 step "vorbis tool: clippy -D warnings" cargo clippy --manifest-path tools/vorbis-clip/Cargo.toml --release -- -D warnings
 step "vorbis tool: build" cargo build --manifest-path tools/vorbis-clip/Cargo.toml --release
-step "clips: make WAV, AIFF, FLAC, MP3, AAC" "$PYTHON" tools/clips.py
+step "clips: make WAV, AIFF, FLAC, MP3, AAC, ALAC and AAC in .m4a" "$PYTHON" tools/clips.py
 step "clips: make Ogg Vorbis" vorbis clips/tone.wav clips/tone.ogg
 step "clips: every clip read back by ffmpeg (a checker only)" clips_read
+step "clips: the .m4a files are ALAC and AAC, and ALAC gives back tone.wav's exact samples" m4a_true
 step "python: ruff check" "$RUFF" check tools
 step "python: ruff format --check" "$RUFF" format --check tools
 step "colours: contrast in both themes" "$PYTHON" tools/contrast.py

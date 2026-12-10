@@ -21,14 +21,20 @@ devices the app supports, and how.
   plays with the silent switch on.
 - **AudioWorklet and WebAssembly:** whether a small WebAssembly oscillator runs on the audio
   thread and gives the expected level.
-- **Formats:** which of nine short clips `decodeAudioData` reads: WAV, AIFF, FLAC, MP3, AAC,
-  Ogg Vorbis, Ogg Opus, WebM Opus and AAC in MP4.
+- **Formats:** which of thirteen short clips `decodeAudioData` reads: WAV, AIFF, FLAC, MP3, AAC,
+  Ogg Vorbis, Ogg Opus, WebM Opus, AAC in MP4, AAC in a plain .m4a as music shops sell it, Apple
+  Lossless (ALAC) in .m4a, and the sound of two videos (MP4 with H.264 and AAC, WebM with VP8 and
+  Opus).
 - **Recording:** which types `MediaRecorder` offers, and whether a recording reads back.
-- **Storage:** IndexedDB, the storage estimate, `persist()`, and the private file store (OPFS),
-  from the page and from a worker.
+- **Storage:** IndexedDB, the storage estimate, `persist()`, the private file store (OPFS) from
+  the page and from a worker, and whether there is a folder picker an app can keep
+  (`showDirectoryPicker`).
 - **MIDI and wake lock:** whether Web MIDI is there. An optional button lists connected
   controllers.
 - **Memory test (optional):** how many 5-minute tracks fit in memory.
+- **Your own files (optional):** pick music or video files from the device, a memory card or a USB
+  drive. Each is read and its sound decoded on the device; the results give whether it worked,
+  the sound's length, channels and rate, and how long reading and decoding took.
 - **Tap test:** tap along with 16 clicks. The median says how late the sound reaches you, your own
   timing habit included. Run it once with a speaker or wired headphones and once with Bluetooth:
   the difference is the extra delay of Bluetooth.
@@ -41,9 +47,9 @@ allows no outside address, and the checks below confirm that no request leaves t
 results stay on the screen until you press **Copy results** (or **Share results**).
 
 What you copy holds your browser's user agent, screen size and language, the device model where
-the browser gives it, what you said you listen with, and the names of any MIDI devices you chose
-to list. Read it before you send
-it to anyone.
+the browser gives it, what you said you listen with, the names of any MIDI devices you chose to
+list, and for each of your own files its ending, type and size (never its name). Read it before
+you send it to anyone.
 
 The page needs https, because AudioWorklet works only in a secure context. GitHub Pages gives it.
 
@@ -67,9 +73,9 @@ the WebAssembly module inside it.
 | --- | --- |
 | `src/probe.html` | the page's source |
 | `wasm/` | the oscillator: Rust, `no_std`, no imports, numbers and one array as its interface |
-| `tools/clips.py` | writes the WAV, AIFF, FLAC, MP3 and AAC clips with small encoders (Python standard library only) |
+| `tools/clips.py` | writes the WAV, AIFF, FLAC, MP3 and AAC clips and the two .m4a files (ALAC, AAC) with small encoders (Python standard library only) |
 | `tools/vorbis-clip/` | encodes the Ogg Vorbis clip with [vorbis_rs](https://crates.io/crates/vorbis_rs) (BSD-3-Clause) |
-| `tests/record.mjs` | has Chromium, Firefox and Chrome record the Opus and MP4 clips with their own `MediaRecorder` (run once; the clips are kept in `clips/`) |
+| `tests/record.mjs` | has Chromium, Firefox and Chrome record the Opus and MP4 clips and the two short videos with their own `MediaRecorder` (run once; the clips are kept in `clips/`) |
 | `tools/build.py` | builds `index.html` |
 | `check.sh` | runs every check |
 

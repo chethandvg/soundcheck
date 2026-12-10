@@ -66,6 +66,11 @@
   }
   .section-title { margin: 1.5rem 0 0; font-size: 1.25rem; }
   summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+  input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; }
+  input[type="file"]::file-selector-button { font: inherit; min-height: 44px; padding: .5rem 1rem;
+    border-radius: calc(var(--r) - 4px); border: 1px solid var(--line); background: var(--bg);
+    color: var(--ink); cursor: pointer; }
+  input[type="file"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   textarea { width: 100%; min-height: 10rem; background: var(--bg); color: var(--ink);
     border: 1px solid var(--line); border-radius: 8px; padding: .5rem;
     font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
@@ -151,6 +156,14 @@
       <span class="note">Holds up to eight 5-minute tracks in memory, one by one. On a phone the page
         may reload if memory runs out; it then tells you where. Copy your results first.</span>
     </div>
+    <div class="row">
+      <label for="ownFile">Try your own files: music or video, from this device, a memory card or a
+        USB drive.</label>
+      <input id="ownFile" type="file" multiple>
+    </div>
+    <p class="note">Each file is read and its sound decoded here, on this device; nothing is sent
+      anywhere. The results keep its type and size, never its name. A very large video can make a
+      phone reload the page; it then tells you which file it was. Copy your results first.</p>
   </section>
 
   <h2 class="section-title">All results</h2>
@@ -158,15 +171,15 @@
 </main>
 
 <script type="module">
-const VERSION = '0.2.0, 10 Dec 2026';
+const VERSION = '0.3.0, 10 Dec 2026';
 // Filled in by tools/build.py. Each clip: {id, short, label, mime, source, b64}.
 const CLIPS = /*CLIPS*/[]/*END*/;
 const NOT_TESTED = /*NOTTESTED*/[]/*END*/;
 const WASM_B64 = "/*WASM*/";
 
 const GROUPS = ['Probe', 'Device', 'Audio', 'Outputs', 'Audio session', 'AudioWorklet and WebAssembly',
-  'Formats (decodeAudioData)', 'Recording (MediaRecorder)', 'Storage', 'MIDI', 'Memory test', 'Tap test',
-  'Silent switch test', 'Events'];
+  'Formats (decodeAudioData)', 'Recording (MediaRecorder)', 'Storage', 'MIDI', 'Memory test',
+  'Your own files', 'Tap test', 'Silent switch test', 'Events'];
 // Tap test: a click every `interval` s. A tap belongs to the click whose window holds it, from
 // `early` s before the click to `interval - early` s after it. The windows touch, so a tap belongs
 // to one click at most. The window is uneven because taps are mostly late (the sound's own delay,
@@ -562,8 +575,10 @@ async function probeFormats() {
 const REC_TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4;codecs=mp4a.40.2',
   'audio/mp4;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/flac'];
 
-// Records `seconds` of a 440 Hz tone (not played aloud) with the browser's MediaRecorder.
-async function recordTone(seconds, mimeType) {
+// Records `seconds` of a 440 Hz tone (not played aloud) with the browser's MediaRecorder. With
+// `video`, a small picture that changes every frame goes with it, so the file is a video with sound
+// (tests/record.mjs makes the page's video clips this way).
+async function recordTone(seconds, mimeType, video = false) {
   const dest = ctx.createMediaStreamDestination();
   const o = ctx.createOscillator();
   const g = ctx.createGain();
@@ -571,7 +586,20 @@ async function recordTone(seconds, mimeType) {
   g.gain.value = 0.5;
   o.connect(g);
   g.connect(dest);
-  const rec = new MediaRecorder(dest.stream, mimeType ? { mimeType } : undefined);
+  let stream = dest.stream;
+  let paint = null;
+  if (video) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const c2 = canvas.getContext('2d');
+    let frame = 0;
+    const draw = () => { c2.fillStyle = frame++ % 2 ? '#d8c27a' : '#2f3526'; c2.fillRect(0, 0, 64, 64); };
+    draw();
+    paint = setInterval(draw, 33);
+    stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  }
+  const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const parts = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
   const stopped = new Promise((res, rej) => { rec.onstop = res; rec.onerror = (e) => rej(e.error || e); });
@@ -582,6 +610,10 @@ async function recordTone(seconds, mimeType) {
   await stopped;
   o.stop();
   g.disconnect();
+  if (paint) {
+    clearInterval(paint);
+    for (const t of stream.getVideoTracks()) t.stop();
+  }
   // Firefox leaves rec.mimeType empty when none was asked for; the recorded data carries it.
   const mime = rec.mimeType || (parts[0] && parts[0].type) || mimeType || 'type not given';
   const blob = new Blob(parts, { type: mime });
@@ -653,6 +685,7 @@ async function probeStorage() {
   const G = 'Storage';
   const st = navigator.storage;
   await check(G, 'IndexedDB write and read', () => (window.indexedDB ? idbRoundTrip() : 'missing'));
+  put(G, 'folder picker that an app can keep (showDirectoryPicker) exists (not tried)', 'showDirectoryPicker' in window);
   if (!st) { put(G, 'navigator.storage', 'missing'); return; }
   await check(G, 'estimate (used / allowed)', async () => {
     if (!st.estimate) return 'estimate() missing';
@@ -845,6 +878,38 @@ function memoryAfterReload() {
   put('Memory test', 'last run', `the page reloaded while it took track ${at}: memory ran out near ${(at * TRACK_MIB).toFixed(0)} MiB`);
 }
 
+// ---- your own files -----------------------------------------------------------------------------
+// Reads each picked file on this device and decodes its sound with decodeAudioData, as the app will
+// read a track. A video's sound is decoded the same way; its picture is not used. The results keep
+// the file's ending, type and size, never its name.
+let ownFiles = 0;
+async function tryOwnFiles(files) {
+  const G = 'Your own files';
+  if (!ensureAudio()) { put(G, 'decodeAudioData', 'no AudioContext'); return; }
+  for (const f of files) {
+    const ending = (/\.([a-z0-9]{1,5})$/i.exec(f.name) || [])[1];
+    const at = `file ${++ownFiles} (${ending ? `.${ending.toLowerCase()}` : 'no ending'}, ${f.type || 'type not given'}, ${mib(f.size)})`;
+    sessionStorage.setItem('probe-file', at); // if the page dies now, the next visit knows which file
+    const t0 = performance.now();
+    const secs = (a, b) => `${((b - a) / 1000).toFixed(1)} s`;
+    try {
+      const bytes = await f.arrayBuffer();
+      const t1 = performance.now();
+      const buf = await timeout(decode(bytes), 120000);
+      put(G, at, `yes: ${describe(buf)}; read in ${secs(t0, t1)}, decoded in ${secs(t1, performance.now())}`);
+    } catch (e) {
+      put(G, at, `no (${errText(e)}) after ${secs(t0, performance.now())}`);
+    }
+    sessionStorage.removeItem('probe-file');
+  }
+}
+function ownFileAfterReload() {
+  const at = sessionStorage.getItem('probe-file');
+  if (!at) return;
+  sessionStorage.removeItem('probe-file');
+  put('Your own files', 'last try', `the page reloaded while it decoded ${at}: probably out of memory`);
+}
+
 // ---- wiring -------------------------------------------------------------------------------------
 const listenLists = document.querySelectorAll('select.listen');
 for (const list of listenLists) {
@@ -901,6 +966,12 @@ $('#memtest').addEventListener('click', async () => {
   $('#memtest').disabled = true;
   try { await memoryTest(); } finally { $('#memtest').disabled = false; }
 });
+$('#ownFile').addEventListener('change', async () => {
+  const input = $('#ownFile');
+  const files = [...input.files];
+  input.disabled = true;
+  try { await tryOwnFiles(files); } finally { input.disabled = false; input.value = ''; }
+});
 $('#copy').addEventListener('click', async () => {
   const text = resultsText();
   $('#out').value = text;
@@ -933,6 +1004,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (e) => { if (e.persisted) logEvent('page restored from the back-forward cache'); });
 $('#tapRange').textContent = `It reads delays from ${(TAP_RANGE[0] * 1000).toFixed(0)} to +${(TAP_RANGE[1] * 1000).toFixed(0)} ms; outside that it says "out of range" instead of a number.`;
 memoryAfterReload();
+ownFileAfterReload();
 render();
 
 // For the automated runs (Playwright) only.
