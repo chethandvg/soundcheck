@@ -1,0 +1,20 @@
+[package]
+name = "probe-tone"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "A tiny plain WebAssembly module (numbers and one array, no helper code) that the device probe runs inside an AudioWorklet."
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1
+
+[workspace]

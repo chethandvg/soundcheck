@@ -1,0 +1,12 @@
+[package]
+name = "vorbis-clip"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Encodes the probe's tone.wav as a tiny Ogg Vorbis clip with vorbis_rs (BSD-3-Clause)."
+
+[dependencies]
+vorbis_rs = { version = "=0.5.6", default-features = false }
+
+[workspace]

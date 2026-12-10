@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<!-- Nothing may come from elsewhere: no address outside this file is allowed. 'unsafe-eval' is
+     there only because older Safari versions need it, instead of 'wasm-unsafe-eval', to compile
+     WebAssembly; the page has no eval. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; worker-src blob:; child-src blob:; style-src 'unsafe-inline'; img-src data:; media-src blob: data:; base-uri 'none'; form-action 'none'">
+<title>Soundcheck: what can this device do with sound?</title>
+<meta name="description" content="One page, one tap: what this phone, tablet or computer can do with sound in the browser. Audio formats, recording, AudioWorklet with WebAssembly, storage, MIDI and a tap test for output delay. Nothing leaves your device.">
+<meta name="author" content="Chethan Dandebala Venkatarama">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #2f3526; --card: #3b4230; --ink: #f0ead8; --muted: #cfc9b3; --line: #5d664c;
+    --accent: #d8c27a; --on-accent: #262a1d; --good: #a5d9a0; --bad: #f4a995; --focus: #ffe08a;
+    --r: 12px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #ece6d6; --card: #f8f4ea; --ink: #23271b; --muted: #4f5541; --line: #c4bda6;
+      --accent: #5f5012; --on-accent: #f8f4ea; --good: #2b6427; --bad: #943015; --focus: #6a5000;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 52rem; margin: 0 auto;
+    padding: 1rem max(1rem, env(safe-area-inset-right)) 4rem max(1rem, env(safe-area-inset-left)); }
+  h1 { font-size: 1.6rem; margin: .5rem 0; letter-spacing: .01em; }
+  h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  p { margin: .4rem 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 1rem; margin: 1rem 0; }
+  button { font: inherit; min-height: 44px; padding: .5rem 1rem; border-radius: calc(var(--r) - 4px);
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent;
+    font-weight: 650; font-size: 1.1rem; min-height: 56px; width: 100%; }
+  button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: default; }
+  button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+  select { font: inherit; min-height: 44px; padding: .4rem .6rem; border-radius: calc(var(--r) - 4px);
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  select:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .pad { display: block; width: 100%; min-height: 9rem; font-size: 1.3rem; margin: .75rem 0;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .pad.hit { background: var(--accent); color: var(--on-accent); }
+  @media (prefers-reduced-motion: no-preference) { .pad { transition: background-color 90ms; } }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+  .note { color: var(--muted); font-size: .92rem; }
+  .status { font-weight: 600; min-height: 1.5em; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; vertical-align: top; padding: .35rem .25rem; border-top: 1px solid var(--line);
+    overflow-wrap: anywhere; }
+  th { font-weight: 500; color: var(--muted); width: 42%; }
+  td.good { color: var(--good); }
+  td.bad { color: var(--bad); }
+  /* On a phone each row stacks: the name above, its value under it. */
+  @media (max-width: 30rem) {
+    table, tbody, tr, th, td { display: block; width: auto; }
+    th { padding-bottom: 0; font-size: .88rem; }
+    td { border-top: 0; padding-top: .1rem; }
+  }
+  .section-title { margin: 1.5rem 0 0; font-size: 1.25rem; }
+  summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+  textarea { width: 100%; min-height: 10rem; background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: .5rem;
+    font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Soundcheck</h1>
+  <p>This page checks what this phone, tablet or computer can do with sound: which audio files it
+    reads, whether it can record, whether it can run a sound engine on its audio thread, and how
+    late its sound reaches you. It is the device test for a DJ app for the browser that is being
+    built. It loads nothing from the internet and sends nothing anywhere: the results stay on this
+    screen until you copy them.</p>
+  <p class="note">One tap starts it. You hear one short beep. A few checks may ask your permission
+    (storage, MIDI); you may say no.</p>
+
+  <div class="card">
+    <button id="start" class="primary">Start the soundcheck</button>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <button id="resume" hidden>Sound stopped while you were away: tap to start it again</button>
+  </div>
+
+  <section class="card" aria-labelledby="h-silent">
+    <h2 id="h-silent">Silent switch (iPhone)</h2>
+    <p>Turn silent mode on: with the switch on the side (orange showing) or, on an iPhone that has
+      an Action button instead, with that button. Then play both tones. A page that asks for the
+      <b>playback</b> kind of sound should be heard; the <b>ambient</b> kind should stay silent.
+      Then mark what you heard.</p>
+    <div class="row">
+      <button data-tone="playback">Play tone: playback</button>
+      <button data-heard="playback" data-v="yes" aria-pressed="false">I heard it</button>
+      <button data-heard="playback" data-v="no" aria-pressed="false">I did not</button>
+    </div>
+    <div class="row">
+      <button data-tone="ambient">Play tone: ambient</button>
+      <button data-heard="ambient" data-v="yes" aria-pressed="false">I heard it</button>
+      <button data-heard="ambient" data-v="no" aria-pressed="false">I did not</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-tap">
+    <h2 id="h-tap">Tap test: how late is the sound?</h2>
+    <p>Use the headphones or speaker you want to measure. You hear 4 high clicks to get the beat,
+      then 16 lower clicks. Tap the pad (or press Space) exactly when you hear each lower click.</p>
+    <p class="note">Your own timing habit is part of the result. Do it once with wired headphones or
+      the speaker and once with Bluetooth: the difference is the extra delay of Bluetooth, because
+      your habit is the same both times. <span id="tapRange"></span></p>
+    <div class="row">
+      <label for="tapOut">What you listen with:</label>
+      <select id="tapOut">
+        <option>phone or laptop speaker</option>
+        <option>wired headphones</option>
+        <option>Bluetooth headphones</option>
+        <option>sound card or DJ controller</option>
+        <option>other</option>
+      </select>
+    </div>
+    <button id="tapStart">Start the tap test</button>
+    <button id="pad" class="pad" disabled>Tap here on each low click</button>
+    <p id="tapStatus" class="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="h-copy">
+    <h2 id="h-copy">Results as text</h2>
+    <div class="row">
+      <button id="copy" class="primary">Copy results</button>
+    </div>
+    <div class="row"><button id="share" hidden>Share results</button></div>
+    <p id="copyStatus" class="status" role="status" aria-live="polite"></p>
+    <details>
+      <summary class="note">Show the text, to select it by hand if copying does not work</summary>
+      <textarea id="out" readonly aria-label="Results as text"></textarea>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="h-more">
+    <h2 id="h-more">More checks (optional)</h2>
+    <div class="row">
+      <button id="midi">Ask for MIDI devices</button>
+      <span class="note">Lists connected controllers. The browser may ask first.</span>
+    </div>
+    <div class="row">
+      <button id="memtest">Memory test</button>
+      <span class="note">Holds up to eight 5-minute tracks in memory, one by one. On a phone the page
+        may reload if memory runs out; it then tells you where. Copy your results first.</span>
+    </div>
+  </section>
+
+  <h2 class="section-title">All results</h2>
+  <div id="results" aria-label="All results"></div>
+</main>
+
+<script type="module">
+const VERSION = '0.1.0, 10 Dec 2026';
+// Filled in by tools/build.py. Each clip: {id, short, label, mime, source, b64}.
+const CLIPS = /*CLIPS*/[]/*END*/;
+const NOT_TESTED = /*NOTTESTED*/[]/*END*/;
+const WASM_B64 = "/*WASM*/";
+
+const GROUPS = ['Probe', 'Device', 'Audio', 'Outputs', 'Audio session', 'AudioWorklet and WebAssembly',
+  'Formats (decodeAudioData)', 'Recording (MediaRecorder)', 'Storage', 'MIDI', 'Memory test', 'Tap test',
+  'Silent switch test', 'Events'];
+// Tap test: a click every `interval` s. A tap belongs to the click whose window holds it, from
+// `early` s before the click to `interval - early` s after it. The windows touch, so a tap belongs
+// to one click at most. The window is uneven because taps are mostly late (the sound's own delay,
+// 100 to 300 ms with Bluetooth). A median within `margin` of a window edge may hide taps that fell
+// into the next window, so it is reported as out of range, not as a number.
+const TAP = { interval: 1.0, early: 0.3, margin: 0.1, lead: 4, count: 16 };
+const TAP_RANGE = [TAP.margin - TAP.early, TAP.interval - TAP.early - TAP.margin]; // -0.2 to 0.6 s
+const TRACK_SAMPLES = 5 * 60 * 44100 * 2; // a 5-minute stereo track at 44.1 kHz
+const TRACK_MIB = (TRACK_SAMPLES * 2) / 1048576; // held as 16-bit
+
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const errText = (e) => (e ? (e.name ? `${e.name}: ${e.message}` : String(e)) : 'failed without a reason');
+const mib = (b) => (typeof b === 'number' ? `${(b / 1048576).toFixed(1)} MiB` : 'not given');
+const msText = (s) => (typeof s === 'number' ? `${(s * 1000).toFixed(1)} ms` : 'not available');
+const t0 = performance.now();
+const since = () => `+${((performance.now() - t0) / 1000).toFixed(1)} s`;
+
+let ctx = null;
+let wake = null;
+const boot = {};
+const rows = [];
+const state = { done: false, tapResult: null, memDone: false };
+
+// ---- results ------------------------------------------------------------------------------------
+function fmt(v) {
+  if (v === undefined || v === null) return 'not available';
+  if (v === true) return 'yes';
+  if (v === false) return 'no';
+  return String(v);
+}
+function put(group, key, value) {
+  const text = fmt(value);
+  const row = rows.find((r) => r.group === group && r.key === key);
+  if (row) row.value = text;
+  else rows.push({ group, key, value: text, order: rows.length });
+  scheduleRender();
+}
+let renderQueued = false;
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  queueMicrotask(() => { renderQueued = false; render(); });
+}
+function sorted() {
+  const g = (r) => { const i = GROUPS.indexOf(r.group); return i < 0 ? GROUPS.length : i; };
+  return [...rows].sort((a, b) => g(a) - g(b) || a.order - b.order);
+}
+function tone(value) {
+  if (/^(yes|ok|granted|true)\b/.test(value)) return 'good';
+  if (/^(no|error|missing|not available|failed|denied|out of range)\b/.test(value)) return 'bad';
+  return '';
+}
+function render() {
+  const root = $('#results');
+  root.textContent = '';
+  let table = null;
+  let group = null;
+  for (const r of sorted()) {
+    if (r.group !== group) {
+      group = r.group;
+      const sec = document.createElement('section');
+      sec.className = 'card';
+      const h = document.createElement('h2');
+      h.textContent = group;
+      table = document.createElement('table');
+      sec.append(h, table);
+      root.append(sec);
+    }
+    const tr = table.insertRow();
+    const th = document.createElement('th');
+    th.scope = 'row';
+    th.textContent = r.key;
+    const td = document.createElement('td');
+    td.textContent = r.value;
+    const c = tone(r.value);
+    if (c) td.className = c;
+    tr.append(th, td);
+  }
+  $('#out').value = resultsText();
+}
+function resultsText() {
+  let out = `Soundcheck (${VERSION})\nPage:${location.href}\nCopied: ${new Date().toISOString()}\n`;
+  let group = null;
+  for (const r of sorted()) {
+    if (r.group !== group) { group = r.group; out += `\n[${group}]\n`; }
+    out += `${r.key}: ${r.value}\n`;
+  }
+  return out;
+}
+function timeout(promise, ms) {
+  return Promise.race([promise, sleep(ms).then(() => { throw new Error(`no answer within ${ms / 1000} s`); })]);
+}
+// Runs one check; its value (or its error) becomes one row. Returns the value, or undefined.
+async function check(group, key, fn, ms = 5000) {
+  try {
+    const v = await timeout(Promise.resolve().then(fn), ms);
+    put(group, key, v);
+    return v;
+  } catch (e) {
+    put(group, key, `error: ${errText(e)}`);
+    return undefined;
+  }
+}
+let eventCount = 0;
+function logEvent(text) {
+  put('Events', `${String(++eventCount).padStart(2, '0')} at ${since()}`, text);
+}
+const status = (t) => { $('#status').textContent = t; };
+
+// ---- sound helpers ------------------------------------------------------------------------------
+function resumeQuietly() {
+  if (ctx.state === 'running' || !ctx.resume) return;
+  const p = ctx.resume(); // very old Safari returns nothing here
+  if (p && p.catch) p.catch(() => {});
+}
+// Asks for the "playback" kind of sound where the browser has an audio session (an iPhone then
+// plays it in silent mode too). Called on every tap that starts sound, so the ambient tone of the
+// silent switch test never stays in force for the tap test or anything after it.
+function askPlayback() {
+  const s = navigator.audioSession;
+  if (!s) return;
+  if (!('sessionBefore' in boot)) boot.sessionBefore = s.type;
+  if (s.type === 'playback') return;
+  try { s.type = 'playback'; } catch (e) { boot.sessionError = errText(e); }
+}
+// Call only inside a tap: asks for "playback", then creates the AudioContext or resumes it.
+function ensureAudio() {
+  askPlayback();
+  if (ctx) {
+    resumeQuietly();
+    return ctx;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { ctx = new AC({ latencyHint: 'interactive' }); } catch { ctx = new AC(); }
+  ctx.onstatechange = () => logEvent(`audio state: ${ctx.state}`);
+  resumeQuietly();
+  return ctx;
+}
+function beep(freq, when, dur, level) {
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(0, when);
+  g.gain.linearRampToValueAtTime(level, when + 0.003);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  o.connect(g);
+  g.connect(ctx.destination);
+  o.start(when);
+  o.stop(when + dur + 0.02);
+  o.onended = () => g.disconnect();
+}
+function b64bytes(b64) {
+  const s = atob(b64);
+  const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
+}
+function bytesB64(u) {
+  let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function decode(arrayBuffer) {
+  return new Promise((res, rej) => {
+    const p = ctx.decodeAudioData(arrayBuffer, res, (e) => rej(e || new Error('EncodingError (no detail given)')));
+    if (p && p.then) p.then(res, rej);
+  });
+}
+function level(buf) {
+  const x = buf.getChannelData(0);
+  let ss = 0;
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) { ss += x[i] * x[i]; peak = Math.max(peak, Math.abs(x[i])); }
+  return { rms: Math.sqrt(ss / Math.max(1, x.length)), peak };
+}
+function describe(buf) {
+  const { rms } = level(buf);
+  return `${buf.duration.toFixed(3)} s, ${buf.numberOfChannels} ch, ${buf.sampleRate} Hz, RMS ${rms.toFixed(3)}` +
+    (rms < 0.001 ? ' (silent: content not checked)' : '');
+}
+
+// ---- the probe ----------------------------------------------------------------------------------
+function probeDevice() {
+  const G = 'Device';
+  const n = navigator;
+  put(G, 'user agent', n.userAgent);
+  const ua = n.userAgentData;
+  if (ua) {
+    put(G, 'brands', ua.brands.map((b) => `${b.brand} ${b.version}`).join(', '));
+    put(G, 'platform, mobile', `${ua.platform}, ${ua.mobile ? 'mobile' : 'not mobile'}`);
+  }
+  put(G, 'screen', `${screen.width} x ${screen.height} at ${devicePixelRatio}x; window ${innerWidth} x ${innerHeight}`);
+  put(G, 'touch points', n.maxTouchPoints);
+  put(G, 'processor threads', n.hardwareConcurrency);
+  put(G, 'device memory in GB (navigator.deviceMemory, rounded)', n.deviceMemory);
+  put(G, 'JavaScript heap limit (performance.memory)', performance.memory ? mib(performance.memory.jsHeapSizeLimit) : undefined);
+  put(G, 'opened from the home screen', matchMedia('(display-mode: standalone)').matches || n.standalone === true);
+  put(G, 'language', n.language);
+  put(G, 'secure context', window.isSecureContext);
+  put(G, 'cross-origin isolated (memory shared between threads)', window.crossOriginIsolated === true);
+  put(G, 'SharedArrayBuffer', typeof SharedArrayBuffer !== 'undefined');
+  if (ua && ua.getHighEntropyValues) {
+    return check(G, 'details (client hints)', async () => {
+      const h = await ua.getHighEntropyValues(['model', 'platformVersion', 'architecture', 'fullVersionList']);
+      return [h.model ? `model ${h.model}` : 'model not given', `platform version ${h.platformVersion}`,
+        `architecture ${h.architecture}`,
+        (h.fullVersionList || []).map((b) => `${b.brand} ${b.version}`).join(', ')].join('; ');
+    });
+  }
+}
+
+async function probeAudio() {
+  const G = 'Audio';
+  if (!ctx) { put(G, 'AudioContext', 'missing'); return; }
+  put(G, 'AudioContext', window.AudioContext ? 'yes' : 'only the old webkitAudioContext');
+  put(G, 'state right after the tap', ctx.state);
+  put(G, 'sample rate (Hz)', ctx.sampleRate);
+  put(G, 'one block of 128 samples', `${(128000 / ctx.sampleRate).toFixed(2)} ms`);
+  put(G, 'destination.maxChannelCount (outputs)', ctx.destination.maxChannelCount);
+  put(G, 'baseLatency', msText(ctx.baseLatency));
+  await sleep(800); // outputLatency is often 0 until sound has reached the device
+  put(G, 'outputLatency (after 0.8 s)', msText(ctx.outputLatency));
+  put(G, 'state after 0.8 s', ctx.state);
+  put(G, 'getOutputTimestamp', typeof ctx.getOutputTimestamp === 'function');
+}
+
+async function probeOutputs() {
+  const G = 'Outputs';
+  const AC = window.AudioContext || window.webkitAudioContext;
+  // These say whether the method exists; none of them is called, so "yes" does not mean it works.
+  put(G, 'AudioContext.setSinkId exists (choosing the output of our engine; not tried)', !!(AC && 'setSinkId' in AC.prototype));
+  put(G, 'audio element setSinkId exists (not tried)', 'setSinkId' in HTMLMediaElement.prototype);
+  const md = navigator.mediaDevices;
+  put(G, 'mediaDevices.selectAudioOutput exists (not tried)', !!(md && 'selectAudioOutput' in md));
+  if (md && md.enumerateDevices) {
+    await check(G, 'devices the page may see (without permission)', async () => {
+      const list = await md.enumerateDevices();
+      const count = (k) => list.filter((d) => d.kind === k).length;
+      return `${count('audiooutput')} outputs, ${count('audioinput')} inputs (browsers hide most devices until a permission is given)`;
+    });
+  } else put(G, 'mediaDevices.enumerateDevices', 'missing');
+}
+
+function probeSession() {
+  const G = 'Audio session';
+  const s = navigator.audioSession;
+  put(G, 'navigator.audioSession', !!s);
+  if (!s) return;
+  put(G, 'type before the tap', boot.sessionBefore);
+  put(G, 'type after asking for "playback"', boot.sessionError ? `error: ${boot.sessionError}` : s.type);
+  put(G, 'state', s.state);
+  if (s.addEventListener) s.addEventListener('statechange', () => logEvent(`audio session state: ${s.state}`));
+}
+
+const WORKLET_SRC = `
+class ProbeTone extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const o = options.processorOptions || {};
+    this.blocks = 0; this.ss = 0; this.n = 0; this.wasm = null;
+    const info = { sampleRate, textDecoder: typeof TextDecoder, webAssembly: typeof WebAssembly };
+    try {
+      this.use(new WebAssembly.Instance(new WebAssembly.Module(o.wasm), {}), o);
+      info.fromBytes = 'yes';
+    } catch (e) { info.fromBytes = 'error: ' + e.name + ': ' + e.message; }
+    this.port.onmessage = (ev) => {
+      if (!ev.data || !ev.data.module) return;
+      try {
+        const inst = new WebAssembly.Instance(ev.data.module, {});
+        this.port.postMessage({ moduleTransfer: inst.exports.render(4) === 4 ? 'yes' : 'ran, wrong answer' });
+      } catch (e) { this.port.postMessage({ moduleTransfer: 'error: ' + e.name + ': ' + e.message }); }
+    };
+    this.port.postMessage({ info });
+  }
+  use(inst, o) {
+    const e = inst.exports, w = 2 * Math.PI * o.freq / sampleRate;
+    e.start(Math.cos(w), Math.sin(w), o.amp);
+    this.wasm = e;
+    this.view = new Float32Array(e.memory.buffer, e.buf_ptr(), 128);
+  }
+  process(inputs, outputs) {
+    const out = outputs[0] && outputs[0][0];
+    if (this.wasm && out) {
+      const n = this.wasm.render(out.length);
+      out.set(this.view.subarray(0, n));
+      if (this.blocks < 100) { for (let i = 0; i < n; i++) this.ss += out[i] * out[i]; this.n += n; }
+      if (++this.blocks === 100) this.port.postMessage({ rms: Math.sqrt(this.ss / this.n), frames: this.n });
+    }
+    return this.blocks < 400;
+  }
+}
+registerProcessor('probe-tone', ProbeTone);
+`;
+
+async function probeWorklet() {
+  const G = 'AudioWorklet and WebAssembly';
+  put(G, 'WebAssembly on the page', typeof WebAssembly === 'object');
+  if (!ctx || !ctx.audioWorklet) { put(G, 'AudioWorklet', ctx ? 'missing' : 'no AudioContext'); return; }
+  put(G, 'AudioWorklet', true);
+  let how;
+  try {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
+    await timeout(ctx.audioWorklet.addModule(url), 5000);
+    how = 'yes, from a blob: URL';
+  } catch (e1) {
+    try {
+      await timeout(ctx.audioWorklet.addModule(`data:text/javascript;base64,${btoa(WORKLET_SRC)}`), 5000);
+      how = `yes, from a data: URL (a blob: URL failed: ${errText(e1)})`;
+    } catch (e2) {
+      put(G, 'worklet code loaded', `no (blob: ${errText(e1)}; data: ${errText(e2)})`);
+      return;
+    }
+  }
+  put(G, 'worklet code loaded', how);
+  if (!WASM_B64.startsWith('AGFzbQ')) { put(G, 'wasm', 'not built into this copy of the page'); return; }
+  const bytes = b64bytes(WASM_B64);
+  const mute = ctx.createGain();
+  mute.gain.value = 0; // the tone is computed and measured, not heard
+  mute.connect(ctx.destination);
+  let node;
+  try {
+    node = new AudioWorkletNode(ctx, 'probe-tone', {
+      numberOfInputs: 0, outputChannelCount: [1],
+      processorOptions: { wasm: bytes.buffer, freq: 440, amp: 0.5 },
+    });
+  } catch (e) { put(G, 'worklet node', `error: ${errText(e)}`); return; }
+  node.connect(mute);
+  const labels = {
+    info: 'worklet started',
+    rms: 'wasm tone, RMS of the first 100 blocks',
+    moduleTransfer: 'wasm module compiled on the page and sent to the worklet',
+  };
+  const want = new Set(Object.keys(labels));
+  const all = new Promise((resolve) => {
+    node.port.onmessage = ({ data }) => {
+      if (data.info) {
+        const i = data.info;
+        put(G, labels.info, 'yes');
+        put(G, 'sample rate inside the worklet', i.sampleRate);
+        put(G, 'TextDecoder inside the worklet', i.textDecoder === 'function');
+        put(G, 'WebAssembly inside the worklet', i.webAssembly === 'object');
+        put(G, 'wasm bytes handed over and instantiated in the worklet', i.fromBytes);
+      }
+      if ('rms' in data) put(G, labels.rms, `${data.rms.toFixed(4)} over ${data.frames} samples (a sine of amplitude 0.5 gives 0.3536)`);
+      if (data.moduleTransfer) put(G, labels.moduleTransfer, data.moduleTransfer);
+      for (const k of Object.keys(data)) want.delete(k);
+      if (!want.size) resolve();
+    };
+  });
+  try {
+    node.port.postMessage({ module: await WebAssembly.compile(bytes) });
+  } catch (e) {
+    put(G, labels.moduleTransfer, `error: ${errText(e)}`);
+    want.delete('moduleTransfer');
+  }
+  await Promise.race([all, sleep(4000)]);
+  for (const k of want) put(G, labels[k], `no answer within 4 s (audio state: ${ctx.state})`);
+  node.disconnect();
+  mute.disconnect();
+}
+
+async function probeFormats() {
+  const G = 'Formats (decodeAudioData)';
+  if (!ctx) { put(G, 'decodeAudioData', 'no AudioContext'); return; }
+  const player = document.createElement('audio');
+  const yes = [];
+  const no = [];
+  for (const c of CLIPS) {
+    const can = player.canPlayType(c.mime) || 'no';
+    try {
+      const buf = await timeout(decode(b64bytes(c.b64).buffer), 6000);
+      put(G, c.label, `yes: ${describe(buf)}; the audio element says "${can}"`);
+      yes.push(c.short);
+    } catch (e) {
+      put(G, c.label, `no (${errText(e)}); the audio element says "${can}"`);
+      no.push(c.short);
+    }
+  }
+  put(G, 'reads', yes.join(', ') || 'none');
+  put(G, 'does not read', no.join(', ') || 'none');
+  put(G, 'not tested on this page', NOT_TESTED.join('; ') || 'none');
+}
+
+const REC_TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4;codecs=mp4a.40.2',
+  'audio/mp4;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/flac'];
+
+// Records `seconds` of a 440 Hz tone (not played aloud) with the browser's MediaRecorder.
+async function recordTone(seconds, mimeType) {
+  const dest = ctx.createMediaStreamDestination();
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.frequency.value = 440;
+  g.gain.value = 0.5;
+  o.connect(g);
+  g.connect(dest);
+  const rec = new MediaRecorder(dest.stream, mimeType ? { mimeType } : undefined);
+  const parts = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+  const stopped = new Promise((res, rej) => { rec.onstop = res; rec.onerror = (e) => rej(e.error || e); });
+  o.start();
+  rec.start();
+  await sleep(seconds * 1000);
+  rec.stop();
+  await stopped;
+  o.stop();
+  g.disconnect();
+  // Firefox leaves rec.mimeType empty when none was asked for; the recorded data carries it.
+  const mime = rec.mimeType || (parts[0] && parts[0].type) || mimeType || 'type not given';
+  const blob = new Blob(parts, { type: mime });
+  return { mime, bytes: new Uint8Array(await blob.arrayBuffer()) };
+}
+
+async function probeRecorder() {
+  const G = 'Recording (MediaRecorder)';
+  if (typeof MediaRecorder === 'undefined') { put(G, 'MediaRecorder', 'missing'); return; }
+  put(G, 'MediaRecorder', true);
+  const ok = MediaRecorder.isTypeSupported ? REC_TYPES.filter((t) => MediaRecorder.isTypeSupported(t)) : [];
+  put(G, 'can record as', ok.join(', ') || 'none of the asked types');
+  if (!ctx || !ctx.createMediaStreamDestination) { put(G, 'record and read back', 'no stream output on this AudioContext'); return; }
+  await check(G, 'record 0.6 s, then read it back with decodeAudioData', async () => {
+    const { mime, bytes } = await recordTone(0.6);
+    try {
+      const buf = await decode(bytes.buffer.slice(0));
+      return `yes: ${mime}, ${bytes.length} bytes; read back: ${describe(buf)}`;
+    } catch (e) {
+      return `recorded ${mime}, ${bytes.length} bytes, but reading it back failed: ${errText(e)}`;
+    }
+  }, 8000);
+}
+
+function idbRoundTrip() {
+  return new Promise((resolve, reject) => {
+    const name = 'device-probe';
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('s');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('s', 'readwrite');
+      tx.objectStore('s').put({ peaks: new Float32Array([1.5, -0.25]) }, 'k');
+      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => {
+        const get = db.transaction('s').objectStore('s').get('k');
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => {
+          db.close();
+          indexedDB.deleteDatabase(name);
+          const v = get.result && get.result.peaks;
+          resolve(v && v[0] === 1.5 && v[1] === -0.25 ? 'yes' : 'read back something else');
+        };
+      };
+    };
+  });
+}
+
+const OPFS_WORKER = `onmessage = async (e) => {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const fh = await root.getFileHandle(e.data, { create: true });
+    if (!fh.createSyncAccessHandle) { postMessage('createSyncAccessHandle missing'); return; }
+    const h = await fh.createSyncAccessHandle();
+    const data = new Uint8Array(1 << 20).fill(7);
+    h.write(data, { at: 0 });
+    h.flush();
+    const size = h.getSize();
+    const back = new Uint8Array(4);
+    h.read(back, { at: 1000 });
+    h.close();
+    await root.removeEntry(e.data);
+    postMessage(size === data.length && back[0] === 7 ? 'yes, wrote and read back 1 MiB' : 'wrote, but read back size ' + size);
+  } catch (err) { postMessage('error: ' + err.name + ': ' + err.message); }
+};`;
+
+async function probeStorage() {
+  const G = 'Storage';
+  const st = navigator.storage;
+  await check(G, 'IndexedDB write and read', () => (window.indexedDB ? idbRoundTrip() : 'missing'));
+  if (!st) { put(G, 'navigator.storage', 'missing'); return; }
+  await check(G, 'estimate (used / allowed)', async () => {
+    if (!st.estimate) return 'estimate() missing';
+    const e = await st.estimate();
+    return `${mib(e.usage)} used of ${mib(e.quota)}`;
+  });
+  await check(G, 'persisted before asking', () => (st.persisted ? st.persisted() : 'persisted() missing'));
+  await check(G, 'persist() answer', () => (st.persist ? st.persist() : 'persist() missing'), 8000);
+  if (!st.getDirectory) { put(G, 'OPFS (private file store)', 'missing'); return; }
+  const root = await check(G, 'OPFS: open the private folder', async () => { await st.getDirectory(); return 'yes'; });
+  if (!root) return;
+  await check(G, 'OPFS: write from the page (createWritable)', async () => {
+    const dir = await st.getDirectory();
+    const name = `probe-${Date.now()}.bin`;
+    const fh = await dir.getFileHandle(name, { create: true });
+    try {
+      if (!fh.createWritable) return 'createWritable missing';
+      const w = await fh.createWritable();
+      await w.write(new Uint8Array([1, 2, 3, 4]));
+      await w.close();
+      const f = await fh.getFile();
+      return f.size === 4 ? 'yes, read back 4 bytes' : `wrote, but read back ${f.size} bytes`;
+    } finally {
+      await dir.removeEntry(name).catch(() => {});
+    }
+  });
+  await check(G, 'OPFS: write from a worker (sync access handle)', () => new Promise((resolve) => {
+    const url = URL.createObjectURL(new Blob([OPFS_WORKER], { type: 'text/javascript' }));
+    let w;
+    try { w = new Worker(url); } catch (e) { resolve(`no worker: ${errText(e)}`); return; }
+    w.onmessage = (e) => { resolve(e.data); w.terminate(); };
+    w.onerror = (e) => { resolve(`worker error: ${e.message || 'unknown'}`); w.terminate(); };
+    w.postMessage(`probe-sync-${Date.now()}.bin`);
+  }), 6000);
+}
+
+async function probeMidiAndWake() {
+  put('MIDI', 'Web MIDI (requestMIDIAccess)', 'requestMIDIAccess' in navigator);
+  if (navigator.permissions && navigator.permissions.query) {
+    await check('MIDI', 'permission state', async () => (await navigator.permissions.query({ name: 'midi' })).state);
+  }
+  await check('Device', 'screen wake lock', async () => {
+    if (!wake) return 'missing';
+    const lock = await wake;
+    await lock.release();
+    return 'yes (taken on the tap, released again now)';
+  });
+}
+
+async function runProbe() {
+  put('Probe', 'version', VERSION);
+  put('Probe', 'started', new Date().toISOString());
+  const steps = [
+    ['device', probeDevice], ['audio', probeAudio], ['outputs', probeOutputs], ['audio session', probeSession],
+    ['worklet and WebAssembly', probeWorklet], ['formats', probeFormats], ['recording', probeRecorder],
+    ['storage', probeStorage], ['MIDI and wake lock', probeMidiAndWake],
+  ];
+  for (const [name, fn] of steps) {
+    status(`Checking ${name}...`);
+    try { await fn(); } catch (e) { put('Probe', `step "${name}" failed`, `error: ${errText(e)}`); }
+  }
+  if (ctx) put('Audio', 'outputLatency at the end', msText(ctx.outputLatency));
+  put('Probe', 'finished', `${since()} after the page opened`);
+  status('Done. The silent switch and tap tests are below; then copy the results.');
+  state.done = true;
+}
+
+// ---- tap test -----------------------------------------------------------------------------------
+function median(s) {
+  const n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+// Matches each tap to the click whose window holds it (see TAP; the first tap in a window counts)
+// and summarises tap minus click, in seconds. `flag` is 'out of range' when the median is outside
+// TAP_RANGE (the number is then not to be used), 'negative' when the taps came before the clicks
+// (the person taps ahead of the beat, or the delay is so long that taps fell into the next window).
+function analyseTaps(clicks, taps, w = TAP) {
+  const late = w.interval - w.early;
+  const lo = w.margin - w.early;
+  const hi = late - w.margin;
+  const used = new Set();
+  const offsets = [];
+  for (const t of taps) {
+    const i = clicks.findIndex((c) => t >= c - w.early && t < c + late);
+    if (i < 0 || used.has(i)) continue;
+    used.add(i);
+    offsets.push(t - clicks[i]);
+  }
+  if (!offsets.length) return null;
+  const s = [...offsets].sort((a, b) => a - b);
+  const mid = median(s);
+  const mean = offsets.reduce((a, b) => a + b, 0) / offsets.length;
+  const sd = Math.sqrt(offsets.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, offsets.length - 1));
+  const flag = mid < lo || mid > hi ? 'out of range' : mid < 0 ? 'negative' : '';
+  return { n: offsets.length, median: mid, mean, sd, min: s[0], max: s[s.length - 1], flag, range: [lo, hi] };
+}
+const rangeText = (r) => `the test reads ${msText(r[0])} to ${msText(r[1])}`;
+let tapRun = null;
+let tapRuns = 0;
+function startTapTest() {
+  if (!ensureAudio()) { $('#tapStatus').textContent = 'No AudioContext in this browser.'; return; }
+  const first = ctx.currentTime + 1.0;
+  const clicks = [];
+  for (let i = 0; i < TAP.lead + TAP.count; i++) {
+    const t = first + i * TAP.interval;
+    beep(i < TAP.lead ? 1320 : 880, t, 0.04, 0.4);
+    if (i >= TAP.lead) clicks.push(t);
+  }
+  const end = first + (TAP.lead + TAP.count) * TAP.interval + 0.4;
+  const s = navigator.audioSession;
+  tapRun = { clicks, taps: [], end, number: ++tapRuns, output: $('#tapOut').value, session: s ? s.type : null };
+  state.tapResult = null;
+  $('#tapStart').disabled = true;
+  $('#pad').disabled = false;
+  $('#pad').focus();
+  $('#tapStatus').textContent = 'Listen: 4 high clicks, then tap on each of the 16 low clicks.';
+  setTimeout(finishTapTest, (end - ctx.currentTime) * 1000);
+}
+function onTap(e) {
+  if (!tapRun) return;
+  e.preventDefault();
+  // The tap's moment on the audio clock: currentTime now, less the age of the event. Clicks are
+  // scheduled on the same clock, so tap minus click holds every delay between the two, reported
+  // or not, plus the person's own timing habit. (getOutputTimestamp was tried first, but Firefox's
+  // already leaves out the output delay, so its answers do not compare across browsers.)
+  const now = performance.now();
+  const stamp = e.timeStamp > 0 && Math.abs(now - e.timeStamp) < 1000 ? e.timeStamp : now;
+  tapRun.taps.push(ctx.currentTime - (now - stamp) / 1000);
+  const pad = $('#pad');
+  pad.classList.add('hit');
+  setTimeout(() => pad.classList.remove('hit'), 90);
+}
+function finishTapTest() {
+  const run = tapRun;
+  tapRun = null;
+  $('#tapStart').disabled = false;
+  $('#pad').disabled = true;
+  const G = 'Tap test';
+  const at = `run ${run.number} (${run.output})`; // every run keeps its own rows
+  const raw = analyseTaps(run.clicks, run.taps);
+  const reported = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+  if (run.session !== null) put(G, `${at}: audio session type`, run.session);
+  put(G, `${at}: taps matched to clicks`, `${raw ? raw.n : 0} of ${TAP.count} (${run.taps.length} taps)`);
+  if (!raw) { $('#tapStatus').textContent = 'No taps matched the clicks. Try again.'; return; }
+  state.tapResult = { raw, reported };
+  const medianKey = `${at}: delay from your taps (median)`;
+  if (raw.flag === 'out of range') {
+    put(G, medianKey, `out of range: ${msText(raw.median)} measured, but ${rangeText(raw.range)}; do not use this run`);
+    $('#tapStatus').textContent = `Out of range: ${rangeText(raw.range)}, so this run gives no number. Try again.`;
+    return;
+  }
+  const early = 'negative: your taps came before the clicks were due. Either you tap ahead of the beat, ' +
+    'or the delay is longer than the test reads. Use the difference between two runs, or try again';
+  put(G, medianKey, raw.flag === 'negative' ? `${msText(raw.median)} (${early})` : msText(raw.median));
+  put(G, `${at}: spread of your taps (standard deviation)`, msText(raw.sd));
+  put(G, `${at}: the browser's own figure (baseLatency + outputLatency)`, msText(reported));
+  put(G, `${at}: taps minus the browser's figure (your habit plus any delay it does not report)`, msText(raw.median - reported));
+  $('#tapStatus').textContent = raw.flag === 'negative'
+    ? `Done, but your taps came ${(-raw.median * 1000).toFixed(0)} ms before the clicks were due (median of ${raw.n}): see the results.`
+    : `Done: your taps came ${(raw.median * 1000).toFixed(0)} ms after the clicks were due (median of ${raw.n}).`;
+}
+
+// ---- memory test --------------------------------------------------------------------------------
+async function memoryTest() {
+  const G = 'Memory test';
+  const held = [];
+  const max = 8;
+  put(G, 'what it does', `holds up to ${max} tracks of ${TRACK_MIB.toFixed(1)} MiB each (5 minutes, stereo, 16-bit)`);
+  for (let i = 1; i <= max; i++) {
+    sessionStorage.setItem('probe-mem', String(i)); // if the page dies now, the next visit knows where
+    try {
+      held.push(new Int16Array(TRACK_SAMPLES).fill(1));
+    } catch (e) {
+      put(G, 'result', `held ${i - 1}; track ${i} failed: ${errText(e)}`);
+      break;
+    }
+    put(G, 'result', `held ${i} of ${max} (${(i * TRACK_MIB).toFixed(1)} MiB)`);
+    await sleep(60);
+  }
+  sessionStorage.removeItem('probe-mem');
+  held.length = 0;
+  state.memDone = true;
+}
+function memoryAfterReload() {
+  const at = sessionStorage.getItem('probe-mem');
+  if (!at) return;
+  sessionStorage.removeItem('probe-mem');
+  put('Memory test', 'last run', `the page reloaded while it took track ${at}: memory ran out near ${(at * TRACK_MIB).toFixed(0)} MiB`);
+}
+
+// ---- wiring -------------------------------------------------------------------------------------
+$('#start').addEventListener('click', () => {
+  $('#start').disabled = true;
+  const c = ensureAudio();
+  if (c) beep(660, c.currentTime + 0.05, 0.3, 0.25);
+  if (navigator.wakeLock) {
+    wake = navigator.wakeLock.request('screen');
+    wake.catch(() => {});
+  }
+  runProbe();
+});
+document.querySelectorAll('[data-tone]').forEach((b) => b.addEventListener('click', () => {
+  const type = b.dataset.tone;
+  if (!ensureAudio()) { put('Silent switch test', `played the ${type} tone`, 'no: this browser has no AudioContext'); return; }
+  const s = navigator.audioSession;
+  let note = 'this browser has no audio session, so the kind of sound cannot be chosen';
+  if (s) {
+    try { s.type = type; note = `type now "${s.type}", state "${s.state}"`; } catch (e) { note = `error: ${errText(e)}`; }
+  }
+  const dur = 0.6;
+  beep(type === 'playback' ? 660 : 440, ctx.currentTime + 0.05, dur, 0.3);
+  put('Silent switch test', `played the ${type} tone`, `${since()}: ${note}`);
+  // Another kind is only for this tone: once it has sounded, back to "playback" (every later tap
+  // that starts sound asks for it again too).
+  if (s && type !== 'playback') {
+    setTimeout(() => { askPlayback(); put('Silent switch test', `type after the ${type} tone`, s.type); }, (dur + 0.4) * 1000);
+  }
+}));
+document.querySelectorAll('[data-heard]').forEach((b) => b.addEventListener('click', () => {
+  const kind = b.dataset.heard;
+  document.querySelectorAll(`[data-heard="${kind}"]`).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  put('Silent switch test', `${kind} tone heard`, b.dataset.v);
+}));
+$('#tapStart').addEventListener('click', startTapTest);
+$('#pad').addEventListener('pointerdown', onTap);
+$('#pad').addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) onTap(e); });
+$('#midi').addEventListener('click', () => check('MIDI', 'devices', async () => {
+  if (!navigator.requestMIDIAccess) return 'Web MIDI missing';
+  const m = await navigator.requestMIDIAccess();
+  const names = (map) => [...map.values()].map((p) => p.name).join(', ') || 'none';
+  return `inputs: ${names(m.inputs)}; outputs: ${names(m.outputs)}`;
+}, 20000));
+$('#memtest').addEventListener('click', async () => {
+  $('#memtest').disabled = true;
+  try { await memoryTest(); } finally { $('#memtest').disabled = false; }
+});
+$('#copy').addEventListener('click', async () => {
+  const text = resultsText();
+  $('#out').value = text;
+  try {
+    await navigator.clipboard.writeText(text);
+    $('#copyStatus').textContent = 'Copied. Paste it into a message to yourself.';
+  } catch {
+    $('#out').select();
+    const ok = document.execCommand && document.execCommand('copy');
+    $('#copyStatus').textContent = ok ? 'Copied.' : 'Copying is blocked here: select the text below and copy it.';
+  }
+});
+if (navigator.share) {
+  $('#share').hidden = false;
+  $('#share').addEventListener('click', () => navigator.share({ title: 'Soundcheck results', text: resultsText() }).catch(() => {}));
+}
+$('#resume').addEventListener('click', () => {
+  askPlayback();
+  ctx.resume().then(() => logEvent(`started again by a tap: audio ${ctx.state}`), (e) => logEvent(`could not start again: ${errText(e)}`));
+  $('#resume').hidden = true;
+});
+document.addEventListener('visibilitychange', () => {
+  logEvent(`page ${document.visibilityState}${ctx ? `, audio ${ctx.state}` : ''}`);
+  if (document.visibilityState === 'visible' && ctx) {
+    setTimeout(() => {
+      if (ctx.state !== 'running') { logEvent(`still ${ctx.state} 0.5 s after coming back`); $('#resume').hidden = false; }
+    }, 500);
+  }
+});
+window.addEventListener('pageshow', (e) => { if (e.persisted) logEvent('page restored from the back-forward cache'); });
+$('#tapRange').textContent = `It reads delays from ${(TAP_RANGE[0] * 1000).toFixed(0)} to +${(TAP_RANGE[1] * 1000).toFixed(0)} ms; outside that it says "out of range" instead of a number.`;
+memoryAfterReload();
+render();
+
+// For the automated runs (Playwright) only.
+window.__probe = {
+  state, rows, resultsText, analyseTaps, startTapTest, recordTone, bytesB64,
+  get ctx() { return ctx; }, get tapRun() { return tapRun; }, TAP,
+};
+</script>
+</body>
+</html>
